@@ -1,0 +1,155 @@
+{% extends "base.html" %}
+
+{% block title %}Бронирование рабочих мест{% endblock %}
+
+{% block content %}
+    <div class="page-wrap">
+        <section class="filters">
+            <h2>Фильтрация</h2>
+            <form method="get">
+                <label>
+                    Зона
+                    <select name="zone">
+                        <option value="">Все зоны</option>
+                        {% for zone in zones %}
+                            <option value="{{ zone }}" {% if zone == selected_zone %}selected{% endif %}>{{ zone }}</option>
+                        {% endfor %}
+                    </select>
+                </label>
+                <label>
+                    Тип места
+                    <select name="place_type">
+                        <option value="">Все типы</option>
+                        {% for place_type in place_types %}
+                            <option value="{{ place_type }}" {% if place_type == selected_place_type %}selected{% endif %}>{{ place_type }}</option>
+                        {% endfor %}
+                    </select>
+                </label>
+                <button type="submit">Применить</button>
+            </form>
+        </section>
+
+        <section class="places">
+            {% for workplace in workplaces %}
+                <article class="card" data-workplace="{{ workplace.id }}">
+                    <h3>{{ workplace.zone }} / место {{ workplace.number }}</h3>
+                    <div class="status {{ workplace.status }}">{{ workplace.get_status_display }}</div>
+                    <p>Тип места: {{ workplace.place_type }}</p>
+                    <form class="booking-form" data-url="{% url 'booking_create' workplace.id %}">
+                        {% csrf_token %}
+                        <label>
+                            Дата
+                            <input type="date" name="booking_date" required>
+                        </label>
+                        <label>
+                            Время
+                            <input type="time" name="booking_time" required>
+                        </label>
+                        <label>
+                            Начало деятельности
+                            <input type="time" name="activity_start" required>
+                        </label>
+                        <button type="submit" {% if workplace.status != 'available' %}disabled{% endif %}>
+                            Забронировать
+                        </button>
+                        <div class="message"></div>
+                    </form>
+                </article>
+            {% empty %}
+                <div class="card empty">Подходящих рабочих мест нет.</div>
+            {% endfor %}
+        </section>
+
+        <section class="bookings">
+            <h2>Мои заявки</h2>
+            <ul id="bookings-list">
+                {% for booking in bookings %}
+                    <li id="booking-{{ booking.id }}">
+                        {{ booking.workplace }} |
+                        {{ booking.booking_date|date:"d.m.Y" }} |
+                        {{ booking.booking_time|time:"H:i" }} |
+                        {{ booking.activity_start|time:"H:i" }} |
+                        {{ booking.get_status_display }}
+                    </li>
+                {% empty %}
+                    <li id="bookings-empty" class="empty">Заявок пока нет.</li>
+                {% endfor %}
+            </ul>
+        </section>
+    </div>
+{% endblock %}
+
+{% block extra_js %}
+    <script>
+        const forms = document.querySelectorAll(".booking-form");
+        const bookingsList = document.getElementById("bookings-list");
+
+        function firstError(errors) {
+            const values = Object.values(errors || {});
+            if (!values.length) {
+                return "Ошибка при создании заявки.";
+            }
+            const first = values[0];
+            return Array.isArray(first) ? first[0] : first;
+        }
+
+        forms.forEach((form) => {
+            form.addEventListener("submit", async (event) => {
+                event.preventDefault();
+
+                const button = form.querySelector("button");
+                const message = form.querySelector(".message");
+                const card = form.closest(".card");
+                const status = card.querySelector(".status");
+                const csrfToken = form.querySelector("[name=csrfmiddlewaretoken]").value;
+                const formData = new FormData(form);
+
+                message.textContent = "";
+                message.className = "message";
+                button.disabled = true;
+
+                const response = await fetch(form.dataset.url, {
+                    method: "POST",
+                    headers: {
+                        "X-CSRFToken": csrfToken,
+                    },
+                    body: formData,
+                });
+
+                const data = await response.json();
+
+                if (!response.ok) {
+                    message.textContent = data.message || firstError(data.errors);
+                    message.classList.add("error");
+                    if (status.textContent.trim() === "Доступно") {
+                        button.disabled = false;
+                    }
+                    return;
+                }
+
+                message.textContent = "Заявка создана.";
+                message.classList.add("success");
+                status.textContent = data.workplace_status;
+                status.className = "status " + data.workplace_status_code;
+                button.disabled = true;
+
+                const emptyItem = document.getElementById("bookings-empty");
+                if (emptyItem) {
+                    emptyItem.remove();
+                }
+
+                const item = document.createElement("li");
+                item.id = "booking-" + data.booking.id;
+                item.textContent = [
+                    data.booking.workplace,
+                    data.booking.date,
+                    data.booking.time,
+                    data.booking.activity_start,
+                    data.booking.status,
+                ].join(" | ");
+                bookingsList.prepend(item);
+                form.reset();
+            });
+        });
+    </script>
+{% endblock %}
